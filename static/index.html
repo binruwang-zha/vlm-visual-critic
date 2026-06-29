@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AetherPlan VLM - Massing Design Critic</title>
+    <!-- Google Fonts: Outfit (headings) and Inter (body) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- FontAwesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Main Style Sheet -->
+    <link rel="stylesheet" href="index.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- HEADER -->
+        <header class="app-header">
+            <div class="logo">
+                <span class="logo-icon"><i class="fa-solid fa-compass-drafting"></i></span>
+                <h1>AetherPlan <span class="accent-text">VLM Critic</span></h1>
+            </div>
+        </header>
+
+        <!-- MAIN LAYOUT -->
+        <main class="main-content">
+            
+            <!-- LEFT COLUMN: Slender Floating Input Card -->
+            <section class="left-column">
+                <div class="design-card input-panel">
+                    <h2 class="column-title navy-title">
+                        <i class="fa-solid fa-sliders"></i> Design Input
+                    </h2>
+                    
+                    <form id="critic-form">
+                        <!-- Design Goal Steer -->
+                        <div class="input-group">
+                            <label for="prompt-input">Urban Design Goal Steer</label>
+                            <textarea 
+                                id="prompt-input" 
+                                placeholder="e.g., Introduce height variations, optimize solar access for the courtyard, and recess ground floors for pedestrian walkways."
+                                required
+                            >Optimize the layout to improve solar access in the courtyard and vary the height profile to create a dynamic skyline landmark.</textarea>
+                        </div>
+                        
+                        <!-- Image Upload / Drop Zone -->
+                        <div class="input-group">
+                            <label>Massing Screenshot</label>
+                            <div class="drop-zone" id="drop-zone">
+                                <div class="drop-zone-content">
+                                    <div class="upload-icon">
+                                        <i class="fa-solid fa-cloud-arrow-up"></i>
+                                    </div>
+                                    <p class="drop-text">Drag & drop image here or <span>browse</span> or <span class="demo-link" id="load-demo-btn">load demo</span></p>
+                                    <p class="drop-subtext">PNG, JPG or JPEG up to 10MB</p>
+                                </div>
+                                <input type="file" id="file-input" accept="image/*" style="display: none;">
+                                <div class="preview-container" id="preview-container" style="display: none;">
+                                    <img id="image-preview" src="" alt="Screenshot preview">
+                                    <button type="button" class="remove-preview-btn" id="remove-preview-btn">
+                                        <i class="fa-solid fa-xmark"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Engine Selector -->
+                        <div class="input-group row-group">
+                            <div class="engine-toggle-container">
+                                <span class="label">Engine Mode</span>
+                                <div class="toggle-buttons">
+                                    <button type="button" class="btn-toggle active" data-engine="mock" id="btn-engine-mock">Mock</button>
+                                    <button type="button" class="btn-toggle" data-engine="ollama" id="btn-engine-ollama">Live VLM</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Ollama Status Badge -->
+                        <div class="ollama-badge-container">
+                            <div class="ollama-badge" id="ollama-status-badge">
+                                <span class="status-indicator status-unknown"></span>
+                                <span class="status-label">Ollama: Checking...</span>
+                            </div>
+                        </div>
+
+                        <!-- Ollama Config Drawer (Collapsible) -->
+                        <div class="ollama-drawer-container" id="ollama-drawer-container" style="display: none;">
+                            <button type="button" class="drawer-header" id="btn-toggle-drawer">
+                                <span><i class="fa-solid fa-gear"></i> Ollama Settings</span>
+                                <i class="fa-solid fa-chevron-down chevron-icon"></i>
+                            </button>
+                            <div class="drawer-content collapsed" id="drawer-content">
+                                <div class="input-group">
+                                    <label for="model-select">Vision Model</label>
+                                    <select id="model-select">
+                                        <option value="llava:latest">llava:latest</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Submit Buttons -->
+                        <div class="action-buttons">
+                            <button type="submit" class="btn-primary" id="btn-submit">
+                                <span class="btn-text"><i class="fa-solid fa-wand-magic-sparkles"></i> Evaluate Design</span>
+                                <span class="spinner" style="display: none;"></span>
+                            </button>
+                            
+                            <button type="button" class="btn-secondary" id="btn-reset">
+                                <i class="fa-solid fa-rotate-left"></i> Reset History
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </section>
+
+            <!-- RIGHT COLUMN: Stacked Critique Cards -->
+            <section class="right-column">
+                <div class="history-header">
+                    <h2 class="column-title magenta-title">
+                        <i class="fa-solid fa-layer-group"></i> Critique History
+                    </h2>
+                    <span class="iteration-count" id="iteration-counter">0 Iterations</span>
+                </div>
+                
+                <!-- Vertical Scrollable Stack of Cards -->
+                <div class="card-stack" id="card-stack">
+                    <!-- Empty State -->
+                    <div class="empty-state" id="empty-state">
+                        <div class="empty-icon">
+                            <i class="fa-regular fa-comment-dots"></i>
+                        </div>
+                        <h3>No Evaluations Yet</h3>
+                        <p>Upload a screenshot of your massing layout and specify your design goals to receive a VLM-driven architectural critique.</p>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <!-- LIGHTBOX MODAL FOR IMAGES -->
+    <div class="modal" id="image-modal">
+        <span class="close-modal" id="btn-close-modal">&times;</span>
+        <img class="modal-content" id="modal-img" alt="Expanded Screenshot">
+    </div>
+
+    <!-- MAIN APP SCRIPT -->
+    <script src="app.js"></script>
+</body>
+</html>
