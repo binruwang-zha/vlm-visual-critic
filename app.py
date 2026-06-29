@@ -23,7 +23,65 @@ app.add_middleware(
 
 OLLAMA_HOST = "http://localhost:11434"
 
+def get_vlm_description_prompt(user_prompt: str):
+    return (
+        "You are a professional Architect and expert urban planner.\n"
+        "Analyze the provided image (a screenshot of a 3D urban massing model in first person perspective) specifically paying attention to the user's design goal.\n\n"
+        f"User's Design Goal: \"{user_prompt}\"\n\n"
+        "Evaluation Guidelines:\n"
+        "1. Identify the spatial composition (e.g., perimeter block, podium-tower, skyline, continuous wall-porosity).\n"
+        "2. Evaluate Volumetrics & Scale: analyze building height distribution, skyline profile, scale transitions, density, and canyon effects.\n"
+        "3. Evaluate Pedestrian & Ground Interface: assess building setbacks/stepbacks, street edge definition, block permeability, and pedestrian scale.\n"
+        "4. Evaluate Public Space for Activity: critique how public spaces, plazas, courtyards, or parks are integrated, sized, and activated.\n"
+        "5. Evaluate Horizontal Linkages & Skybridges: analyze connectivity between structures, building bridges, linkages, and mid-level access points.\n"
+        "6. Express your observations and critiques using professional architectural and urban design terminology.\n\n"
+        "Provide your evaluation ONLY as a valid JSON object matching the following structure. Do NOT include any markdown formatting, do NOT wrap it in ```json blocks. Just return raw JSON. If you must use quotes inside JSON strings, escape them properly.\n\n"
+        "JSON structure:\n"
+        "{\n"
+        "  \"summary\": \"Brief description of the visible block distribution and building typology.\",\n"
+        "  \"volumetric_critique\": \"Critique of building height distribution, skyline profile, scale transitions, and volumetric density.\",\n"
+        "  \"pedestrian_critique\": \"Critique of setbacks, block permeability, street enclosure, and human scale.\",\n"
+        "  \"publicSpace_critique\": \"Critique of plazas, courtyards, green spaces, and activation for public activities.\",\n"
+        "  \"horizontaLinkage_critique\": \"Critique of mid-level bridges, physical linkages, and skybridge connectivity between masses.\"\n"
+        "}"
+    )
+
+def get_judge_prompt(user_prompt: str, vlm_critique: dict):
+    if "critique" in vlm_critique and vlm_critique.get("critique"):
+        analysis_details = f"Raw VLM Analysis (Unstructured):\n{vlm_critique['critique']}"
+    else:
+        analysis_details = (
+            f"- Summary: {vlm_critique.get('summary', '')}\n"
+            f"- Volumetric Critique: {vlm_critique.get('volumetric_critique', '')}\n"
+            f"- Pedestrian Critique: {vlm_critique.get('pedestrian_critique', '')}\n"
+            f"- Public Space Critique: {vlm_critique.get('publicSpace_critique', '')}\n"
+            f"- Horizontal Linkage Critique: {vlm_critique.get('horizontaLinkage_critique', '')}"
+        )
+
+    return (
+        "You are a strict, professional Architectural Judge.\n"
+        "Your task is to compare the VLM's visual analysis of a massing model against the user's design goal, compute an alignment score, and provide actionable advice.\n\n"
+        f"User's Design Goal: \"{user_prompt}\"\n\n"
+        "VLM Visual Analysis:\n"
+        f"{analysis_details}\n\n"
+        "Scoring Instructions:\n"
+        "1. Assess how well the visual characteristics described by the VLM align with the User's Design Goal.\n"
+        "2. Assign a score between 1.0 (no alignment or completely counter-productive massing) and 10.0 (perfect alignment meeting all aspects of the design goal).\n"
+        "3. Provide 3-4 specific, highly actionable architectural advice points to improve the alignment. Each advice point must be a concrete physical suggestion.\n\n"
+        "Provide your output ONLY as a valid JSON object matching the following structure. Do NOT include any markdown formatting, do NOT wrap it in ```json blocks. Just return raw JSON. If you must use quotes inside JSON strings, escape them properly.\n\n"
+        "JSON structure:\n"
+        "{\n"
+        "  \"score\": 7.5,\n"
+        "  \"advice\": [\n"
+        "    \"Actionable physical suggestion 1.\",\n"
+        "    \"Actionable physical suggestion 2.\",\n"
+        "    \"Actionable physical suggestion 3.\"\n"
+        "  ]\n"
+        "}"
+    )
+
 def get_system_prompt(user_prompt: str):
+    # Retained for fallback compatibility if needed
     return (
         "You are a professional Architect and expert urban planner.\n"
         "Analyze the provided image (a screenshot of a 3D urban massing model in first person perspective) against the user's design goal/steer.\n\n"
@@ -194,16 +252,18 @@ async def evaluate_design(
             result = await evaluate_mock(prompt)
             return JSONResponse(content=result)
             
-        # Live Ollama connection
-        encoded_image = base64.b64encode(image_bytes).decode("utf-8")
-        system_prompt = get_system_prompt(prompt)
+        # Live Ollama connection - Two-Stage Pipeline
         
-        payload = {
+        # --- STAGE 1: VLM Description (Multi-modal) ---
+        encoded_image = base64.b64encode(image_bytes).decode("utf-8")
+        vlm_prompt = get_vlm_description_prompt(prompt)
+        
+        stage1_payload = {
             "model": model,
             "messages": [
                 {
                     "role": "user",
-                    "content": system_prompt,
+                    "content": vlm_prompt,
                     "images": [encoded_image]
                 }
             ],
@@ -214,14 +274,56 @@ async def evaluate_design(
         }
         
         async with httpx.AsyncClient(timeout=180.0) as client:
-            response = await client.post(f"{OLLAMA_HOST}/api/chat", json=payload)
-            if response.status_code != 200:
-                raise ValueError(f"Ollama API Error: {response.text}")
+            response1 = await client.post(f"{OLLAMA_HOST}/api/chat", json=stage1_payload)
+            if response1.status_code != 200:
+                raise ValueError(f"Ollama Stage 1 (VLM) API Error: {response1.text}")
             
-            data = response.json()
-            generated_text = data["message"]["content"]
-            result = parse_json_from_text(generated_text)
-            return JSONResponse(content=result)
+            data1 = response1.json()
+            generated_text1 = data1["message"]["content"]
+            stage1_result = parse_json_from_text(generated_text1)
+            
+        # --- STAGE 2: Text LLM Judge ---
+        judge_prompt = get_judge_prompt(prompt, stage1_result)
+        
+        stage2_payload = {
+            "model": model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": judge_prompt
+                }
+            ],
+            "stream": False,
+            "options": {
+                "temperature": 0.1
+            }
+        }
+        
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            response2 = await client.post(f"{OLLAMA_HOST}/api/chat", json=stage2_payload)
+            if response2.status_code != 200:
+                raise ValueError(f"Ollama Stage 2 (Judge) API Error: {response2.text}")
+                
+            data2 = response2.json()
+            generated_text2 = data2["message"]["content"]
+            stage2_result = parse_json_from_text(generated_text2)
+            
+        # Merge results from both stages
+        merged_result = {
+            "score": stage2_result.get("score", 5.0),
+            "summary": stage1_result.get("summary", "Massing design uploaded."),
+            "volumetric_critique": stage1_result.get("volumetric_critique", "No volumetric critique available."),
+            "pedestrian_critique": stage1_result.get("pedestrian_critique", "No pedestrian critique available."),
+            "publicSpace_critique": stage1_result.get("publicSpace_critique", "No public space critique available."),
+            "horizontaLinkage_critique": stage1_result.get("horizontaLinkage_critique", "No horizontal linkage critique available."),
+            "advice": stage2_result.get("advice", ["Iterate on your design parameters.", "Ensure the prompt is clear."])
+        }
+        
+        # If Stage 1 had failed to parse and returned fallback, we should make sure we preserve the raw VLM text
+        if "critique" in stage1_result:
+            merged_result["critique"] = stage1_result["critique"]
+            
+        return JSONResponse(content=merged_result)
             
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
